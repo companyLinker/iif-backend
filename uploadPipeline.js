@@ -11,6 +11,7 @@ import {
   detectMetricsByDate,
   matchProfile,
   readMetricSeries,
+  stripExtension,
   transposeReport,
 } from "./reportConverter.js";
 
@@ -67,6 +68,8 @@ export async function processUploadedFile(file, ctx, storeChunk, { chunkSize = C
   const convertReport = async (sheetName, rows) => {
     const layout = detectMetricsByDate(rows);
     const parsed = readMetricSeries(layout, rows);
+    // some reports carry the store only in their file name ("IHOP 3176.csv")
+    if (!parsed.meta["File name"]) parsed.meta["File name"] = stripExtension(file.name);
     const match = matchProfile(parsed, ctx.profiles, ctx.brand);
 
     const result = match

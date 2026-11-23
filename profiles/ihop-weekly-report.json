@@ -1,0 +1,409 @@
+{
+  "name": "IHOP weekly report to daily summary",
+  "brands": [
+    "Ihop"
+  ],
+  "layout": "metrics-by-date",
+  "version": 1,
+  "detect": {
+    "title": "",
+    "labels": [
+      "grossreceipts",
+      "discounts",
+      "comps",
+      "voids",
+      "servicecharges",
+      "donations",
+      "credittotals",
+      "subtotal",
+      "grosssales",
+      "tax",
+      "netsales",
+      "carriedover",
+      "outstanding",
+      "storeforwardpending",
+      "storeforwardapproved",
+      "storeforwarddeclined",
+      "storeforwardfailed",
+      "servicecharges~2",
+      "nonrevenuerefunds",
+      "adjustedgrosssales",
+      "chargedtips",
+      "addedgratuity",
+      "paidinspayouts",
+      "giftcardcashout",
+      "totalreceipts",
+      "thirdpartiesnetsales",
+      "taxcollectedbythirdparties",
+      "cashdeposit1",
+      "cashdeposit2",
+      "cashdeposit3",
+      "cashdeposit4",
+      "totalcashdeposits",
+      "expectedcash",
+      "cashovershort",
+      "combohrs",
+      "combo",
+      "combo24hrhrs",
+      "combo24hr",
+      "combophrs",
+      "combop",
+      "combothrs",
+      "combot",
+      "cookhrs",
+      "cook",
+      "cook24hrhrs",
+      "cook24hr",
+      "cookphrs",
+      "cookp",
+      "cookthrs",
+      "cookt",
+      "crewchiefhrs",
+      "crewchief",
+      "crewchief24hrhrs",
+      "crewchief24hr",
+      "crewchiefphrs",
+      "crewchiefp",
+      "crewchiefthrs",
+      "crewchieft",
+      "dishwasherhrs",
+      "dishwasher",
+      "dishwasher24hrhrs",
+      "dishwasher24hr",
+      "expohrs",
+      "expo",
+      "expo24hrhrs",
+      "expo24hr",
+      "generalmanagerhrs",
+      "generalmanager",
+      "hosthrs",
+      "host",
+      "host24hrhrs",
+      "host24hr",
+      "hostphrs",
+      "hostp",
+      "hostthrs",
+      "hostt",
+      "hourlymanagerhrs",
+      "hourlymanager",
+      "hourlymanager24hrhrs",
+      "hourlymanager24hr",
+      "ihopngohrs",
+      "ihopngo",
+      "managerintraininghrs",
+      "managerintraining",
+      "offlineactivationhrs",
+      "offlineactivation",
+      "securityhrs",
+      "security",
+      "serverhrs",
+      "server",
+      "server24hrhrs",
+      "server24hr",
+      "server24hrthrs",
+      "server24hrt",
+      "servermeetinghrs",
+      "servermeeting",
+      "serverphrs",
+      "serverp",
+      "serverthrs",
+      "servert",
+      "togospecialisthrs",
+      "togospecialist",
+      "togospecialist24hrhrs",
+      "togospecialist24hr",
+      "totalcrafthrs",
+      "totalcraft",
+      "trainingtotal",
+      "giftcardsissued",
+      "tipsdue",
+      "naother",
+      "subtotal~2",
+      "coupondiscount",
+      "empdiscount",
+      "managerdiscount",
+      "govdiscount",
+      "punchh",
+      "seniordiscount",
+      "cash",
+      "paidin",
+      "paidout",
+      "totalcashdeposits~2",
+      "amex",
+      "discover",
+      "mastercard",
+      "oloapoloapax",
+      "oloapoloapds",
+      "oloapoloapmc",
+      "oloapoloapvs",
+      "ologpologpax",
+      "ologpologpds",
+      "ologpologpvs",
+      "olomastercard",
+      "olovisa",
+      "visa",
+      "totalcreditcardtenders",
+      "housecharge",
+      "vdcpmc",
+      "doordash",
+      "grubhub",
+      "postmates",
+      "uber",
+      "totalcustomtenders",
+      "giftcardsredeemed",
+      "ologiftcardsredeemed",
+      "totaltenders",
+      "refunds",
+      "giftcardsreloaded",
+      "giftcardcashout~2",
+      "donations~2",
+      "otherservicecharge",
+      "creditcardtips",
+      "othertips",
+      "cashtipsdeclared",
+      "giftcardtips",
+      "addedgratuity~2",
+      "totaltips",
+      "guestcount",
+      "avgguestexp",
+      "checkscount",
+      "avgchecksexp",
+      "tablescount",
+      "avgtablesexp"
+    ],
+    "minCoverage": 0.6
+  },
+  "store": {
+    "metaKey": "File name",
+    "mode": "text",
+    "transform": "lower",
+    "cutAfterNumber": true
+  },
+  "columns": [
+    {
+      "name": "Guest Count",
+      "add": [
+        "Guest Count"
+      ]
+    },
+    {
+      "name": "Net Sales",
+      "add": [
+        "Third Parties Net Sales"
+      ],
+      "subtract": [
+        "Net Sales"
+      ]
+    },
+    {
+      "name": "Third Parties Net Sales",
+      "add": [
+        "Third Parties Net Sales"
+      ],
+      "negate": true
+    },
+    {
+      "name": "Tax",
+      "add": [
+        "Tax"
+      ],
+      "negate": true
+    },
+    {
+      "name": "doordash",
+      "add": [
+        "doordash"
+      ]
+    },
+    {
+      "name": "grubhub",
+      "add": [
+        "grubhub"
+      ]
+    },
+    {
+      "name": "postmates",
+      "add": [
+        "postmates"
+      ]
+    },
+    {
+      "name": "uber",
+      "add": [
+        "uber"
+      ]
+    },
+    {
+      "name": "VDC-PMC",
+      "add": [
+        "VDC-PMC"
+      ]
+    },
+    {
+      "name": "House Charge",
+      "add": [
+        "House Charge"
+      ]
+    },
+    {
+      "name": "Gift Cards Issued",
+      "add": [
+        "Gift Cards Issued"
+      ]
+    },
+    {
+      "name": "Gift Cards Redeemed",
+      "add": [
+        "Gift Cards Redeemed"
+      ]
+    },
+    {
+      "name": "OLO Gift Cards Redeemed",
+      "add": [
+        "OLO Gift Cards Redeemed"
+      ]
+    },
+    {
+      "name": "Gift Cards Reloaded",
+      "add": [
+        "Gift Cards Reloaded"
+      ]
+    },
+    {
+      "name": "Gift Card Cashout",
+      "add": [
+        "Gift Card Cashout~2"
+      ]
+    },
+    {
+      "name": "AMEX",
+      "add": [
+        "AMEX"
+      ]
+    },
+    {
+      "name": "OLO AP - OLO AP-AX",
+      "add": [
+        "OLO AP - OLO AP-AX"
+      ]
+    },
+    {
+      "name": "DISCOVER",
+      "add": [
+        "DISCOVER"
+      ]
+    },
+    {
+      "name": "OLO GP - OLO GP-DS",
+      "add": [
+        "OLO GP - OLO GP-DS"
+      ]
+    },
+    {
+      "name": "OLO AP - OLO AP-DS",
+      "add": [
+        "OLO AP - OLO AP-DS"
+      ]
+    },
+    {
+      "name": "OLO mastercard",
+      "add": [
+        "OLO mastercard"
+      ]
+    },
+    {
+      "name": "OLO AP - OLO AP-MC",
+      "add": [
+        "OLO AP - OLO AP-MC"
+      ]
+    },
+    {
+      "name": "MASTERCARD",
+      "add": [
+        "MASTERCARD"
+      ]
+    },
+    {
+      "name": "OLO AP - OLO AP-VS",
+      "add": [
+        "OLO AP - OLO AP-VS"
+      ]
+    },
+    {
+      "name": "OLO visa",
+      "add": [
+        "OLO visa"
+      ]
+    },
+    {
+      "name": "OLO GP - OLO GP-VS",
+      "add": [
+        "OLO GP - OLO GP-VS"
+      ]
+    },
+    {
+      "name": "VISA",
+      "add": [
+        "VISA"
+      ]
+    },
+    {
+      "name": "Donations",
+      "add": [
+        "Donations~2"
+      ]
+    },
+    {
+      "name": "Other Service Charge",
+      "add": [
+        "Other Service Charge"
+      ],
+      "negate": true
+    },
+    {
+      "name": "Paid In",
+      "add": [
+        "Paid In"
+      ]
+    },
+    {
+      "name": "Paid Out",
+      "add": [
+        "Paid Out"
+      ],
+      "negate": true
+    },
+    {
+      "name": "Carried Over",
+      "add": [
+        "Carried Over"
+      ],
+      "negate": true
+    },
+    {
+      "name": "Outstanding",
+      "add": [
+        "Outstanding"
+      ]
+    },
+    {
+      "name": "Expected Cash",
+      "add": [
+        "Expected Cash"
+      ]
+    }
+  ],
+  "learnedFrom": {
+    "dates": [
+      "02-02-2026",
+      "02-03-2026",
+      "02-04-2026",
+      "02-05-2026",
+      "02-06-2026",
+      "02-07-2026",
+      "02-08-2026"
+    ],
+    "sampleStore": "ihop 3176",
+    "createdAt": "2026-11-23T19:00:26.908Z"
+  }
+}

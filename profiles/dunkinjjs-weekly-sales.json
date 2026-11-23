@@ -74,7 +74,8 @@
     "minCoverage": 0.6
   },
   "store": {
-    "metaKey": "Store #"
+    "metaKey": "Store #",
+    "mode": "lookup"
   },
   "columns": [
     {
@@ -207,6 +208,6 @@
       "08-11-2026"
     ],
     "sampleStore": "JJS001",
-    "createdAt": "2026-11-16T16:55:05.241Z"
+    "createdAt": "2026-11-23T19:00:14.543Z"
   }
 }

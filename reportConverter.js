@@ -34,10 +34,25 @@ const round2 = (n) => Number(n.toFixed(2));
 
 // ─── Layout detection ──────────────────────────────────────────────────────────
 
+// A day heading is a date ("08/05/2026", an Excel date) or text that carries
+// one ("Monday (02/02/26)", "Mon 2/2").
+const DATE_IN_TEXT = /(\d{4}[/.-]\d{1,2}[/.-]\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})/;
+function headerDate(cell) {
+  if (isEmptyCell(cell)) return null;
+  if (isDateLike(cell)) return cleanDateCell(cell);
+  if (typeof cell === "string") {
+    const m = DATE_IN_TEXT.exec(cell);
+    if (m && isDateLike(m[1])) return cleanDateCell(m[1]);
+  }
+  return null;
+}
+
 // Finds the row holding the day headers (3+ dates side by side) and works out
 // which columns belong to which day, where the metric names are, and what the
-// header lines above say (store, week ending...). Returns null for ordinary
-// tables.
+// header lines above say (store, week ending...). A day owns its own column and
+// the empty-headed columns after it (AM/PM halves); a different heading such as
+// "Weekly" or "Total" ends it and is never added into a day. Returns null for
+// ordinary tables.
 export function detectMetricsByDate(rows) {
   const limit = Math.min(rows.length, HEAD_ROWS);
   for (let r = 0; r < limit; r++) {
@@ -48,9 +63,10 @@ export function detectMetricsByDate(rows) {
     let filledFromFirstDate = 0;
     let firstDate = -1;
     for (let c = 0; c < row.length; c++) {
-      if (isDateLike(row[c])) {
+      const date = headerDate(row[c]);
+      if (date) {
         if (firstDate === -1) firstDate = c;
-        dateCols.push(c);
+        dateCols.push({ c, date });
       }
       if (firstDate !== -1 && !isEmptyCell(row[c])) filledFromFirstDate++;
     }
@@ -73,12 +89,11 @@ export function detectMetricsByDate(rows) {
     if (labelCol === -1 || bestHits < 3) continue;
 
     const width = Math.max(row.length, ...rows.slice(r, r + 60).map((x) => x?.length ?? 0));
-    const groups = dateCols.map((c, k) => ({
-      date: cleanDateCell(row[c]),
-      from: c,
-      to: (dateCols[k + 1] ?? width) - 1,
-    }));
-    if (groups.some((g) => !g.date)) continue;
+    const groups = dateCols.map(({ c, date }) => {
+      let to = c;
+      while (to + 1 < width && isEmptyCell(row[to + 1])) to++;
+      return { date, from: c, to };
+    });
 
     // header lines above the day row: "Label: | | value" pairs and the title
     const meta = {};
@@ -152,6 +167,7 @@ const STORE_META_KEYS = [
   "unitnumber",
   "unit",
   "storename",
+  "filename", // last: a store written in the report itself always wins
 ];
 
 // A header line such as "4582 - Route 46, Fort Lee, NJ" or "4582" identifies a
@@ -176,10 +192,39 @@ function findStore(parsed, idToName, metaKey = null) {
       if (norm !== want) continue;
       const found = resolveStore(value, idToName);
       if (found?.resolved) return found;
+      // a file name only names a store if it carries a store number ("IHOP 3176")
+      if (norm === "filename" && !/\d{3,}/.test(String(value))) continue;
       fallback = fallback ?? found;
     }
   }
   return fallback;
+}
+
+export const stripExtension = (name) => String(name ?? "").replace(/\.[A-Za-z0-9]{1,5}$/, "").trim();
+
+// The store of a report according to a profile's rule:
+//  - "lookup" (default): a header line / file name that Store Data links to a store
+//  - "text": the header line / file name IS the store name (the sample output is
+//    named after it), optionally cut after the store number and re-cased
+function storeFor(parsed, idToName, spec = {}) {
+  if (spec.mode === "text") {
+    const want = normKey(spec.metaKey);
+    const entry = Object.entries(parsed.meta).find(([key]) => normKey(key) === want);
+    let text = String(entry?.[1] ?? "").trim();
+    if (!text) return null;
+    if (spec.cutAfterNumber) {
+      // the sample's store ended in its store number, so a name without one is not a store
+      const m = /^(.*?\d{3,})/.exec(text);
+      if (!m) return null;
+      text = m[1].trim();
+    } else {
+      text = text.replace(/\s*\(\d+\)\s*$/, "").trim(); // "name (1)" copies
+    }
+    if (spec.transform === "lower") text = text.toLowerCase();
+    else if (spec.transform === "upper") text = text.toUpperCase();
+    return { value: entry[1], id: text, name: text, resolved: true, mode: "text" };
+  }
+  return findStore(parsed, idToName, spec.metaKey);
 }
 
 // ─── Profiles ──────────────────────────────────────────────────────────────────
@@ -227,12 +272,13 @@ export function matchProfile(parsed, profiles, brand) {
 
 // Builds the flat rows (one per day) a profile describes.
 export function applyProfile(parsed, profile, idToName) {
-  const store = findStore(parsed, idToName, profile.store?.metaKey);
+  const store = storeFor(parsed, idToName, profile.store);
   const storeName = store?.name ?? store?.value ?? profile.store?.constant ?? null;
   const missing = new Set();
 
   const metric = (label) => {
-    const m = parsed.byKey.get(normKey(label));
+    const dup = /^(.*)~(\d+)$/.exec(label);
+    const m = parsed.byKey.get(dup ? `${normKey(dup[1])}~${dup[2]}` : normKey(label));
     if (!m) missing.add(label);
     return m;
   };
@@ -246,7 +292,9 @@ export function applyProfile(parsed, profile, idToName) {
         let sum = 0;
         for (const label of col.add || []) sum += metric(label)?.values[j] ?? 0;
         for (const label of col.subtract || []) sum -= metric(label)?.values[j] ?? 0;
-        record[col.name] = round2(sum);
+        if (col.negate) sum = -sum;
+        const value = round2(sum);
+        record[col.name] = value === 0 ? 0 : value; // never "-0"
       } else {
         record[col.name] = col.constant ?? 0;
       }
@@ -305,50 +353,65 @@ const fits = (sum, target, k) => {
 };
 
 // Finds the smallest set of report rows whose per-day total equals the wanted
-// column on every day. Additive combinations first, then with subtraction.
+// column on every day: sums first, then sums that equal the NEGATIVE of the
+// column (an output that shows a deduction as a minus), then differences.
+// Returns { solutions, negate }.
 function solveColumn(target, rows) {
   const D = target.length;
   const n = rows.length;
   const sums = new Float64Array(D);
-  const solutions = [];
-  const push = (idx, signs) => {
-    if (solutions.length < 40) solutions.push({ idx, signs });
-  };
+  const negated = Float64Array.from(target, (x) => -x);
 
-  const trySet = (idx, signs) => {
-    sums.fill(0);
-    for (let s = 0; s < idx.length; s++) {
-      const v = rows[idx[s]].vec;
-      for (let d = 0; d < D; d++) sums[d] += signs[s] * v[d];
-    }
-    if (fits(sums, target, idx.length)) push(idx, signs);
-  };
-
-  for (let a = 0; a < n; a++) trySet([a], [1]);
-  if (solutions.length) return solutions;
-  for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) trySet([a, b], [1, 1]);
-  if (solutions.length) return solutions;
-  for (let a = 0; a < n; a++)
-    for (let b = a + 1; b < n; b++) for (let c = b + 1; c < n; c++) trySet([a, b, c], [1, 1, 1]);
-  if (solutions.length) return solutions;
-  if (n <= 70) {
+  const additive = (goal, maxSize) => {
+    const found = [];
+    const test = (idx) => {
+      sums.fill(0);
+      for (const i of idx) {
+        const v = rows[i].vec;
+        for (let d = 0; d < D; d++) sums[d] += v[d];
+      }
+      if (fits(sums, goal, idx.length) && found.length < 40) found.push({ idx, signs: idx.map(() => 1) });
+    };
+    for (let a = 0; a < n; a++) test([a]);
+    if (found.length || maxSize < 2) return found;
+    for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) test([a, b]);
+    if (found.length || maxSize < 3) return found;
+    for (let a = 0; a < n; a++)
+      for (let b = a + 1; b < n; b++) for (let c = b + 1; c < n; c++) test([a, b, c]);
+    if (found.length || maxSize < 4 || n > 70) return found;
     for (let a = 0; a < n; a++)
       for (let b = a + 1; b < n; b++)
-        for (let c = b + 1; c < n; c++)
-          for (let e = c + 1; e < n; e++) trySet([a, b, c, e], [1, 1, 1, 1]);
-    if (solutions.length) return solutions;
-  }
-  // differences: a - b, a + b - c, a - b - c
-  for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) if (a !== b) trySet([a, b], [1, -1]);
-  if (solutions.length) return solutions;
-  for (let a = 0; a < n; a++)
-    for (let b = a + 1; b < n; b++)
-      for (let c = 0; c < n; c++)
-        if (c !== a && c !== b) {
-          trySet([a, b, c], [1, 1, -1]);
-          trySet([c, a, b], [1, -1, -1]);
-        }
-  return solutions;
+        for (let c = b + 1; c < n; c++) for (let e = c + 1; e < n; e++) test([a, b, c, e]);
+    return found;
+  };
+
+  const differences = () => {
+    const found = [];
+    const test = (idx, signs) => {
+      sums.fill(0);
+      for (let s = 0; s < idx.length; s++) {
+        const v = rows[idx[s]].vec;
+        for (let d = 0; d < D; d++) sums[d] += signs[s] * v[d];
+      }
+      if (fits(sums, target, idx.length) && found.length < 40) found.push({ idx, signs });
+    };
+    for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) if (a !== b) test([a, b], [1, -1]);
+    if (found.length) return found;
+    for (let a = 0; a < n; a++)
+      for (let b = a + 1; b < n; b++)
+        for (let c = 0; c < n; c++)
+          if (c !== a && c !== b) {
+            test([a, b, c], [1, 1, -1]);
+            test([c, a, b], [1, -1, -1]);
+          }
+    return found;
+  };
+
+  let solutions = additive(target, 4);
+  if (solutions.length) return { solutions, negate: false };
+  solutions = additive(negated, 3);
+  if (solutions.length) return { solutions, negate: true };
+  return { solutions: differences(), negate: false };
 }
 
 // Builds a profile from a sample of the report(s) and the matching sample of
@@ -365,12 +428,13 @@ export function learnProfile({ sources, targetRows, brand, name, idToName = new 
   let meta = {};
   let title = "";
   let parsedFirst = null;
-  for (const { rows } of sources) {
+  for (const { rows, name: fileName } of sources) {
     const layout = detectMetricsByDate(rows);
     if (!layout) throw new Error("A source file is not a report with metrics down the rows and days across the columns");
     const parsed = readMetricSeries(layout, rows);
     parsedFirst = parsedFirst ?? parsed;
     if (!title) title = parsed.title;
+    if (fileName && !parsed.meta["File name"]) parsed.meta["File name"] = stripExtension(fileName);
     if (Object.keys(meta).length === 0) meta = parsed.meta;
     for (const m of parsed.metrics) {
       if (!dayValues.has(m.key)) {
@@ -413,9 +477,12 @@ export function learnProfile({ sources, targetRows, brand, name, idToName = new 
   const records = dates.map((d) => byStore.get(targetStore).get(d));
 
   // 4. the report rows as vectors over those days
-  const rows = order.map((key) => ({
+  const rows = order.map((key, pos) => ({
     key,
+    pos,
     label: labels.get(key),
+    // a label that appears twice in the report is referred to as "Label~2"
+    ref: key.includes("~") ? `${labels.get(key)}~${key.split("~")[1]}` : labels.get(key),
     tokens: tokens(labels.get(key)),
     vec: Float64Array.from(dates, (d) => dayValues.get(key).get(d) ?? 0),
   }));
@@ -427,6 +494,9 @@ export function learnProfile({ sources, targetRows, brand, name, idToName = new 
   const profileColumns = [];
   const report = [];
   const used = new Set();
+  const otherColumnKeys = new Set(columns.map((c) => normKey(c)));
+  let lastPos = null; // where the previous column's report row sat
+  const nearness = (r) => (lastPos === null ? 0 : Math.abs(r.pos - lastPos));
   for (const colName of columns) {
     const values = records.map((r) => r[colName]);
     const nameTokens = tokens(colName);
@@ -443,23 +513,27 @@ export function learnProfile({ sources, targetRows, brand, name, idToName = new 
       const scored = rows
         .map((r) => ({ r, s: jaccard(nameTokens, r.tokens), shared: sharedTokens(nameTokens, r.tokens) }))
         .filter((x) => x.shared >= 1 && x.s >= 0.25)
-        .sort((a, b) => b.s - a.s);
-      if (scored.length && scored[0].s >= 0.5 && (scored.length === 1 || scored[0].s > scored[1].s)) {
-        profileColumns.push({ name: colName, add: [scored[0].r.label] });
+        .sort((a, b) => b.s - a.s || nearness(a.r) - nearness(b.r));
+      // a tie between rows with the very same name (a label repeated in two
+      // sections) is settled by the neighbouring column: blocks keep their order
+      const sameLabel = scored.length > 1 && normKey(scored[0].r.label) === normKey(scored[1].r.label);
+      if (scored.length && scored[0].s >= 0.5 && (scored.length === 1 || scored[0].s > scored[1].s || sameLabel)) {
+        profileColumns.push({ name: colName, add: [scored[0].r.ref] });
         used.add(scored[0].r.key);
-        report.push({ column: colName, status: "mapped by name only (always 0 in the sample)", add: [scored[0].r.label] });
+        lastPos = scored[0].r.pos;
+        report.push({ column: colName, status: "mapped by name only (always 0 in the sample)", add: [scored[0].r.ref] });
       } else {
         profileColumns.push({ name: colName, constant: 0 });
         report.push({
           column: colName,
           status: "always 0 in the sample - left at 0",
-          candidates: scored.slice(0, 3).map((x) => x.r.label),
+          candidates: scored.slice(0, 3).map((x) => x.r.ref),
         });
       }
       continue;
     }
 
-    const solutions = solveColumn(vec, nonZero);
+    const { solutions, negate } = solveColumn(vec, nonZero);
     if (solutions.length === 0) {
       profileColumns.push({ name: colName, constant: 0 });
       warnings.push(`Column "${colName}" could not be matched to any combination of report rows; it will be 0.`);
@@ -486,52 +560,86 @@ export function learnProfile({ sources, targetRows, brand, name, idToName = new 
         const nameScore = Math.max(...rowTokens.map((t) => jaccard(nameTokens, t)));
         return { ...s, score: nameScore + cohesion, order: order2 };
       })
-      .sort((a, b) => b.score - a.score || a.order - b.order);
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          Math.min(...a.idx.map((i) => nearness(nonZero[i]))) - Math.min(...b.idx.map((i) => nearness(nonZero[i]))) ||
+          a.order - b.order,
+      );
     const best = scored[0];
     const chosen = best.idx.map((i) => nonZero[i]);
 
     // report rows that were all zero that week but are clearly the same kind of
     // row as the chosen ones (e.g. the "MOTO" variant of "InShop"/"Online")
     const extra = [];
-    if (best.signs.every((s) => s === 1)) {
+    if (best.signs.every((s) => s === 1) && chosen.length >= 2) {
       for (const z of zeroRows) {
-        const closest = Math.max(...chosen.map((c) => jaccard(c.tokens, z.tokens)));
-        const shared = Math.max(...chosen.map((c) => sharedTokens(c.tokens, z.tokens)));
-        if (closest >= 0.5 && shared >= 2) extra.push(z);
+        if (otherColumnKeys.has(normKey(z.label))) continue;
+        const close = chosen.filter((c) => jaccard(c.tokens, z.tokens) >= 0.5 && sharedTokens(c.tokens, z.tokens) >= 2).length;
+        if (close >= 2) extra.push(z);
       }
     }
 
     const add = [];
     const subtract = [];
-    best.idx.forEach((i, k) => (best.signs[k] === 1 ? add : subtract).push(nonZero[i].label));
-    for (const z of extra) add.push(z.label);
+    best.idx.forEach((i, k) => (best.signs[k] === 1 ? add : subtract).push(nonZero[i].ref));
+    for (const z of extra) add.push(z.ref);
     chosen.forEach((c) => used.add(c.key));
-    profileColumns.push({ name: colName, add, ...(subtract.length ? { subtract } : {}) });
+    lastPos = chosen[0].pos;
+    profileColumns.push({
+      name: colName,
+      add,
+      ...(subtract.length ? { subtract } : {}),
+      ...(negate ? { negate: true } : {}),
+    });
     report.push({
       column: colName,
+      negate,
       status: scored.length > 1 && scored[1].score === best.score && scored[1].idx.length === best.idx.length
         ? "mapped (other rows give the same numbers - first one used)"
         : "mapped",
       add,
       subtract,
-      alsoMatches: scored.slice(1, 4).map((s) => s.idx.map((i) => nonZero[i].label).join(" + ")),
+      alsoMatches: scored.slice(1, 4).map((s) => s.idx.map((i) => nonZero[i].ref).join(" + ")),
     });
   }
 
-  // 6. which store does the output sample's store belong to?
-  const store = { metaKey: null, resolved: false };
-  // the most precise header first ("Store #" before "Store Location")
-  for (const want of STORE_META_KEYS) {
-    for (const [key, value] of Object.entries(meta)) {
+  // 6. where does the store name come from?
+  const store = { metaKey: null, mode: null, resolved: false };
+  const metaEntries = Object.entries(meta);
+  // a) a header line / the file name that Store Data links to the sample's store
+  lookup: for (const want of STORE_META_KEYS) {
+    for (const [key, value] of metaEntries) {
       if (normKey(key) !== want) continue;
       const found = resolveStore(value, idToName);
       if (found?.resolved && found.name === targetStore) {
-        store.metaKey = key;
-        store.resolved = true;
-        break;
+        Object.assign(store, { metaKey: key, mode: "lookup", resolved: true });
+        break lookup;
       }
     }
-    if (store.resolved) break;
+  }
+  // b) a header line / the file name that IS the store name: the sample output
+  //    is named after it ("IHOP 3176.csv" -> "ihop 3176")
+  if (!store.resolved) {
+    const sample = String(targetStore).trim();
+    text: for (const want of STORE_META_KEYS) {
+      for (const [key, value] of metaEntries) {
+        if (normKey(key) !== want) continue;
+        const raw = String(value).trim();
+        const cut = (/^(.*?\d{3,})/.exec(raw)?.[1] ?? raw).trim();
+        const plain = raw.replace(/\s*\(\d+\)\s*$/, "").trim();
+        for (const [candidate, cutAfterNumber] of [[cut, true], [plain, false]]) {
+          const transform =
+            candidate === sample ? "none"
+              : candidate.toLowerCase() === sample ? "lower"
+                : candidate.toUpperCase() === sample ? "upper"
+                  : null;
+          if (transform === null || (cutAfterNumber && cut !== raw && !/\d{3,}$/.test(cut))) continue;
+          Object.assign(store, { metaKey: key, mode: "text", transform, cutAfterNumber, resolved: true });
+          break text;
+        }
+      }
+    }
   }
   if (!store.resolved) {
     for (const key of Object.keys(meta)) {
@@ -541,7 +649,7 @@ export function learnProfile({ sources, targetRows, brand, name, idToName = new 
       }
     }
     warnings.push(
-      `The store in the report header (${store.metaKey ?? "not found"}) is not linked to "${targetStore}" in Store Data. Add the store there so uploads get the right store name.`,
+      `Could not work out where the store "${targetStore}" comes from (the report header line "${store.metaKey ?? "none found"}" is not linked to it in Store Data and does not spell it). Add the store to Store Data, or name the sample after the report's store.`,
     );
   }
 
@@ -553,7 +661,11 @@ export function learnProfile({ sources, targetRows, brand, name, idToName = new 
     layout: "metrics-by-date",
     version: 1,
     detect: { title: normKey(title), labels: order, minCoverage: 0.6 },
-    store: { metaKey: store.metaKey },
+    store: {
+      metaKey: store.metaKey,
+      mode: store.mode ?? "lookup",
+      ...(store.mode === "text" ? { transform: store.transform, cutAfterNumber: store.cutAfterNumber } : {}),
+    },
     columns: profileColumns,
     learnedFrom: { dates, sampleStore: targetStore, createdAt: new Date().toISOString() },
   };

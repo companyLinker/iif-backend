@@ -1054,7 +1054,7 @@ app.use(waitForDb);
             return (await readUploadedFile(f.path, ext))[0].rows;
           };
           const sources = [];
-          for (const f of sourceFiles) sources.push({ rows: await firstSheetRows(f) });
+          for (const f of sourceFiles) sources.push({ rows: await firstSheetRows(f), name: f.originalname });
 
           const idToName = await loadStoreIdMap(
             brandsDb.collection(brand),

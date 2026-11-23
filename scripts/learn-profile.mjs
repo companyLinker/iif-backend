@@ -51,7 +51,7 @@ if (!opts.noDb && process.env.VITE_MONGO_URL) {
 
 try {
   const sources = [];
-  for (const file of opts.source) sources.push({ rows: await firstSheetRows(file) });
+  for (const file of opts.source) sources.push({ rows: await firstSheetRows(file), name: path.basename(file) });
   const { profile, report } = learnProfile({
     sources,
     targetRows: await firstSheetRows(opts.target),
@@ -61,7 +61,12 @@ try {
   });
 
   console.log(`Sample store: ${report.sampleStore} | days compared: ${report.dates.length} (${report.dates[0]} .. ${report.dates[report.dates.length - 1]})`);
-  console.log(`Store link: header "${report.store.metaKey}" ${report.store.resolved ? "-> resolved through Store Data" : "(NOT resolved)"}\n`);
+  const how = !report.store.resolved
+    ? "NOT resolved"
+    : report.store.mode === "text"
+      ? `used as the store name (${report.store.transform} case${report.store.cutAfterNumber ? ", cut after the store number" : ""})`
+      : "looked up in Store Data";
+  console.log(`Store: from "${report.store.metaKey}" - ${how}\n`);
   for (const c of report.columns) {
     const parts = [];
     if (c.add?.length) parts.push(c.add.join(" + "));

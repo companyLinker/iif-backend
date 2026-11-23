@@ -288,6 +288,8 @@ export async function* csvRowStream(filePath) {
     for await (const row of stream) {
       // csv-parser keys are "0","1","2"... - integer keys iterate in order
       const values = Object.values(row);
+      // a byte-order mark sticks to the first cell of a file saved as "UTF-8 with BOM"
+      if (typeof values[0] === "string" && values[0].charCodeAt(0) === 0xfeff) values[0] = values[0].slice(1);
       for (let i = 0; i < values.length; i++) if (values[i] === "") values[i] = null;
       yield values;
     }
@@ -569,9 +571,19 @@ export async function loadStoreIdMap(collection, storeDataCollection, sampleSize
   }
 
   if (storeDataCollection) {
+    // Store numbers repeat across brands (3176 is a Popeyes, a PLK and a Lewis
+    // store). A number with more than one store name is ambiguous: it is left
+    // out rather than risk filing a store's data under another brand's store.
+    const namesByNumber = new Map();
     const stores = await storeDataCollection.find({}).toArray();
     for (const store of stores) {
-      if (!isEmptyValue(store.NO) && !isEmptyValue(store.NAME)) add(store.NO, store.NAME);
+      if (isEmptyValue(store.NO) || isEmptyValue(store.NAME)) continue;
+      const key = normId(store.NO);
+      if (!namesByNumber.has(key)) namesByNumber.set(key, new Set());
+      namesByNumber.get(key).add(String(store.NAME));
+    }
+    for (const [key, names] of namesByNumber) {
+      if (names.size === 1) add(key, [...names][0]);
     }
   }
   return map;
