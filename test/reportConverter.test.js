@@ -180,6 +180,28 @@ test("a report with no profile is transposed: every metric becomes a column", ()
   assert.ok("PDQ/Mx Tax Check" in records[0]);
 });
 
+test("one mistyped day in the sample does not turn a column into zeros - and is reported", () => {
+  const typo = targetRows();
+  const taxCol = typo[0].indexOf("Tax");
+  typo[1][taxCol] = 999.99; // one day of the sample disagrees with the report
+  const { profile, report } = learnProfile({ sources: [{ rows: reportRows() }], targetRows: typo, brand: "BrandX", name: "n", idToName });
+  assert.deepEqual(profile.columns.find((c) => c.name === "Tax").add, ["+ Sales Tax"]);
+  const tax = report.columns.find((c) => c.column === "Tax");
+  assert.match(tax.status, /all days match except/);
+  assert.equal(tax.oddDay.sample, 999.99);
+  assert.ok(report.warnings.some((w) => w.includes("Tax") && w.includes("every day except")));
+});
+
+test("two disagreeing days are not forgiven: the column stays unmatched", () => {
+  const typo = targetRows();
+  const taxCol = typo[0].indexOf("Tax");
+  typo[1][taxCol] = 999.99;
+  typo[2][taxCol] = 888.88;
+  const { profile, report } = learnProfile({ sources: [{ rows: reportRows() }], targetRows: typo, brand: "BrandX", name: "n", idToName });
+  assert.deepEqual(profile.columns.find((c) => c.name === "Tax"), { name: "Tax", constant: 0 });
+  assert.match(report.columns.find((c) => c.column === "Tax").status, /NOT MATCHED/);
+});
+
 test("learning refuses samples that do not overlap", () => {
   assert.throws(
     () => learnProfile({

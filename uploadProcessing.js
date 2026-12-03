@@ -10,6 +10,7 @@ import {
   normId,
   normKey,
 } from "./cellClean.js";
+import { auditedUpdate, isAuditField, newDocumentAudit } from "./auditFields.js";
 
 export { cleanObjectForSampleData, normId, normKey };
 
@@ -271,6 +272,7 @@ export function buildColumnTargets(headerCells, knownColumns = new Map(), roles 
       target = known && known !== "StoreName" && known !== "Date" ? known : exactKeyName(header);
     }
 
+    if (isAuditField(target)) target = `${target} (file)`;
     let unique = target;
     for (let n = 2; used.has(unique); n++) unique = `${target}_${n}`;
     used.add(unique);
@@ -542,7 +544,7 @@ export async function loadKnownColumns(collection, sampleSize = 200) {
   const known = new Map();
   for (const doc of docs) {
     for (const key of Object.keys(doc)) {
-      if (key === "_id") continue;
+      if (key === "_id" || isAuditField(key)) continue;
       const n = normKey(key);
       if (!known.has(n)) known.set(n, key);
     }
@@ -604,6 +606,7 @@ async function mapLimit(items, limit, fn) {
 // call only loads the already-stored rows that could clash with this batch.
 export async function storeRecords(collection, records, { dateChunk = 100, concurrency = 4 } = {}) {
   const result = { inserted: 0, duplicates: 0, updated: 0, errors: [] };
+  const now = new Date(); // one moment for everything written by this batch
 
   // 1. Collapse duplicates inside the batch; a later copy can still
   //    contribute fields the first copy lacked.
@@ -687,7 +690,7 @@ export async function storeRecords(collection, records, { dateChunk = 100, concu
         }
         for (const _ in fields) {
           updates.push({
-            updateOne: { filter: { _id: existing._id }, update: { $set: fields } },
+            updateOne: { filter: { _id: existing._id }, update: auditedUpdate(fields, now) },
           });
           break;
         }
@@ -695,7 +698,16 @@ export async function storeRecords(collection, records, { dateChunk = 100, concu
 
       if (toInsert.length > 0) {
         try {
-          const res = await collection.insertMany(toInsert, { ordered: false });
+          const audit = newDocumentAudit(now);
+          const docs = toInsert.map((record) => {
+            const doc = { ...audit, ...record };
+            // a record that carries audit-named keys itself must not overwrite them
+            if (record.CreatedDate !== undefined || record.ModifiedDate !== undefined || record.RecordUpdated !== undefined) {
+              Object.assign(doc, audit);
+            }
+            return doc;
+          });
+          const res = await collection.insertMany(docs, { ordered: false });
           result.inserted += res.insertedCount;
         } catch (err) {
           // ordered:false keeps going after a failed document; count what landed.

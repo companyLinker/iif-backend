@@ -25,6 +25,7 @@ import {
 } from "./uploadProcessing.js";
 import { processUploadedFile } from "./uploadPipeline.js";
 import { learnProfile, loadBundledProfiles } from "./reportConverter.js";
+import { AUDIT_FIELDS, auditedUpdate, hasChange, isAuditField, withoutAudit } from "./auditFields.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1068,14 +1069,28 @@ app.use(waitForDb);
             idToName,
           });
 
+          // A profile with a column that matched nothing would store zeros for it on
+          // every upload, so it is only saved when that is asked for explicitly.
+          const unmatched = report.columns
+            .filter((c) => String(c.status).startsWith("NOT MATCHED"))
+            .map((c) => c.column);
           let saved = false;
-          if (String(req.body.save) === "true") {
+          if (String(req.body.save) === "true" && (unmatched.length === 0 || String(req.body.force) === "true")) {
             await db
               .collection("UploadProfiles")
               .replaceOne({ name: profile.name, brands: brand }, profile, { upsert: true });
             saved = true;
           }
-          res.send({ saved, profile, report });
+          res.send({
+            saved,
+            ...(String(req.body.save) === "true" && !saved
+              ? {
+                  notSavedBecause: `These columns of the sample matched no report row and would be stored as 0: ${unmatched.join(", ")}. Fix the sample, or send force=true to save anyway.`,
+                }
+              : {}),
+            profile,
+            report,
+          });
         } catch (err) {
           res.status(400).send({ message: err.message });
         } finally {
@@ -1103,6 +1118,9 @@ app.use(waitForDb);
         }
 
         const { startDate, endDate, brand } = req.body;
+        // CreatedDate / ModifiedDate / RecordUpdated describe the record, not the
+        // data: they are only returned to a caller that asks (the DCR page does)
+        const includeAudit = req.body.includeAudit === true;
 
         if (!startDate || !endDate || !brand) {
           return res.status(400).json({
@@ -1200,7 +1218,7 @@ app.use(waitForDb);
         console.timeEnd(`[/api/data] metadata ${brand}`);
         console.log(`[/api/data] count=${count}`);
         const columnSet = new Set(
-          (columnAgg[0]?.keys || []).filter((k) => k !== "_id"),
+          (columnAgg[0]?.keys || []).filter((k) => k !== "_id" && !isAuditField(k)),
         );
 
         if (count === 0) {
@@ -1229,6 +1247,8 @@ app.use(waitForDb);
           ...orderedColumns.filter((col) => !priorityColumns.includes(col)),
         ];
 
+        const outputColumns = includeAudit ? [...finalColumns, ...AUDIT_FIELDS] : finalColumns;
+
         // Writes past the socket's OS buffer just queue up inside the Node
         // process, so a plain res.write() loop still buffers the whole
         // result set in memory if the cursor produces records faster than
@@ -1254,7 +1274,7 @@ app.use(waitForDb);
         const dataCursor = brandsDb.collection(brand).find(filter);
         for await (const record of dataCursor) {
           const normalizedRecord = { _id: record._id.toString() };
-          for (const col of finalColumns) {
+          for (const col of outputColumns) {
             normalizedRecord[col] =
               record[col] !== undefined && record[col] !== null
                 ? record[col]
@@ -1305,12 +1325,18 @@ app.use(waitForDb);
           });
         }
 
-        let objectId = new ObjectId(id);
+        const objectId = new ObjectId(id);
+        const cleaned = cleanObjectForSampleData(updates, { keepKeys: true });
+        const original = await brandsDb
+          .collection(brand)
+          .findOne({ _id: objectId }, { projection: Object.fromEntries(Object.keys(cleaned).map((k) => [k, 1])) });
+        // a real change also records when it happened; saving the same value does not
         const result = await brandsDb
           .collection(brand)
-          .updateOne({ _id: objectId }, [
-            { $set: cleanObjectForSampleData(updates, { keepKeys: true }) },
-          ]);
+          .updateOne(
+            { _id: objectId },
+            original && hasChange(original, cleaned) ? auditedUpdate(cleaned) : [{ $set: cleaned }],
+          );
 
         if (result.matchedCount === 0)
           return res.status(404).send({ message: "Record not found" });
@@ -1344,6 +1370,7 @@ app.use(waitForDb);
           .collection("Formulas")
           .findOne({ brand, selected: true });
         const formulaColumnsCache = new Map();
+        const now = new Date();
         const transactionId = uuidv4();
         const transactionLog = {
           transactionId,
@@ -1436,14 +1463,17 @@ app.use(waitForDb);
             const allUpdates = { ...cleanedUpdates, ...additionalUpdates };
             transactionLog.updates.push({
               id,
-              originalValues: originalRecord,
+              // the audit fields are not part of what undo restores
+              originalValues: withoutAudit(originalRecord),
               newValues: allUpdates,
             });
 
             return {
               updateOne: {
                 filter: { _id: objectId },
-                update: { $set: allUpdates },
+                update: hasChange(originalRecord, allUpdates)
+                  ? auditedUpdate(allUpdates, now)
+                  : { $set: allUpdates },
               },
             };
           }),
@@ -1489,6 +1519,7 @@ app.use(waitForDb);
         }
 
         const transactionId = uuidv4();
+        const now = new Date();
 
         // ── STEP 1: Batch-read all original records in ONE query ──────────────
         const objectIds = updates.map(({ _id }) => new ObjectId(_id));
@@ -1523,7 +1554,10 @@ app.use(waitForDb);
           bulkOps.push({
             updateOne: {
               filter: { _id: new ObjectId(_id) },
-              update: { $set: { [column]: value } },
+              // a new column, or a value that changes, is a modification
+              update: hasChange(original, { [column]: value })
+                ? auditedUpdate({ [column]: value }, now)
+                : { $set: { [column]: value } },
             },
           });
 
@@ -1599,6 +1633,7 @@ app.use(waitForDb);
         const bulkOps = [];
         const logPromises = [];
 
+        const now = new Date();
         for (const { id, originalValues } of transaction.updates) {
           const currentState = currentMap.get(id);
           if (currentState) {
@@ -1621,10 +1656,14 @@ app.use(waitForDb);
               }
             }
           }
+          const restore = withoutAudit(originalValues);
+          delete restore._id;
           bulkOps.push({
             updateOne: {
               filter: { _id: new ObjectId(id) },
-              update: { $set: originalValues },
+              update: currentState && hasChange(currentState, restore)
+                ? auditedUpdate(restore, now)
+                : { $set: restore },
             },
           });
         }
@@ -1668,6 +1707,7 @@ app.use(waitForDb);
         const bulkOps = [];
         const logPromises = [];
 
+        const now = new Date();
         for (const { id, newValues } of transaction.updates) {
           const currentState = currentMap.get(id);
           if (currentState) {
@@ -1690,10 +1730,14 @@ app.use(waitForDb);
               }
             }
           }
+          const restore = withoutAudit(newValues);
+          delete restore._id;
           bulkOps.push({
             updateOne: {
               filter: { _id: new ObjectId(id) },
-              update: { $set: newValues },
+              update: currentState && hasChange(currentState, restore)
+                ? auditedUpdate(restore, now)
+                : { $set: restore },
             },
           });
         }

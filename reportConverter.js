@@ -414,6 +414,54 @@ function solveColumn(target, rows) {
   return { solutions: differences(), negate: false };
 }
 
+// When nothing matches on every day, accept a match that is exact on every day
+// but ONE (at least 5 days compared, at least 4 of them non-zero): a single
+// mistyped cell in a sample must not turn a whole column into zeros. Only a sum
+// or difference of one or two report rows is tried, and the odd day is returned
+// so it can be reported.
+function solveTolerant(target, rows) {
+  const D = target.length;
+  if (D < 6) return { solutions: [], negate: false };
+  const n = rows.length;
+  const sums = new Float64Array(D);
+  const negated = Float64Array.from(target, (x) => -x);
+
+  const evaluate = (goal, idx, signs) => {
+    sums.fill(0);
+    for (let s = 0; s < idx.length; s++) {
+      const v = rows[idx[s]].vec;
+      for (let d = 0; d < D; d++) sums[d] += signs[s] * v[d];
+    }
+    const tol = 0.005 * (idx.length + 1) + 1e-6;
+    const bad = [];
+    let goodNonZero = 0;
+    for (let d = 0; d < D; d++) {
+      if (Math.abs(sums[d] - goal[d]) > tol) bad.push(d);
+      else if (Math.abs(goal[d]) > 0.005) goodNonZero++;
+    }
+    return bad.length === 1 && goodNonZero >= 4 ? bad[0] : -1;
+  };
+
+  for (const [goal, negate] of [[target, false], [negated, true]]) {
+    const found = [];
+    const test = (idx, signs) => {
+      const badDay = evaluate(goal, idx, signs);
+      if (badDay !== -1 && found.length < 40) found.push({ idx, signs, badDay });
+    };
+    for (let a = 0; a < n; a++) test([a], [1]);
+    for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) test([a, b], [1, 1]);
+    if (found.length) return { solutions: found, negate };
+  }
+  const found = [];
+  for (let a = 0; a < n; a++)
+    for (let b = 0; b < n; b++) {
+      if (a === b) continue;
+      const badDay = evaluate(target, [a, b], [1, -1]);
+      if (badDay !== -1 && found.length < 40) found.push({ idx: [a, b], signs: [1, -1], badDay });
+    }
+  return { solutions: found, negate: false };
+}
+
 // Builds a profile from a sample of the report(s) and the matching sample of
 // the output format. The two samples must share at least a few days.
 //   sources    : [{ rows }]  one or more report files (more weeks = better)
@@ -533,7 +581,8 @@ export function learnProfile({ sources, targetRows, brand, name, idToName = new 
       continue;
     }
 
-    const { solutions, negate } = solveColumn(vec, nonZero);
+    let { solutions, negate } = solveColumn(vec, nonZero);
+    if (solutions.length === 0) ({ solutions, negate } = solveTolerant(vec, nonZero));
     if (solutions.length === 0) {
       profileColumns.push({ name: colName, constant: 0 });
       warnings.push(`Column "${colName}" could not be matched to any combination of report rows; it will be 0.`);
@@ -586,6 +635,16 @@ export function learnProfile({ sources, targetRows, brand, name, idToName = new 
     for (const z of extra) add.push(z.ref);
     chosen.forEach((c) => used.add(c.key));
     lastPos = chosen[0].pos;
+    // the odd day out, if the match was exact on every other day
+    let oddDay = null;
+    if (best.badDay !== undefined) {
+      const expected = vec[best.badDay];
+      const computed = best.idx.reduce((sum, i, k) => sum + best.signs[k] * nonZero[i].vec[best.badDay], 0) * (negate ? -1 : 1);
+      oddDay = { date: dates[best.badDay], sample: expected, report: Number(computed.toFixed(2)) };
+      warnings.push(
+        `Column "${colName}" matches the report on every day except ${oddDay.date}: your sample shows ${oddDay.sample} but the report gives ${oddDay.report}. The mapping was kept; check that day in your sample.`,
+      );
+    }
     profileColumns.push({
       name: colName,
       add,
@@ -595,7 +654,8 @@ export function learnProfile({ sources, targetRows, brand, name, idToName = new 
     report.push({
       column: colName,
       negate,
-      status: scored.length > 1 && scored[1].score === best.score && scored[1].idx.length === best.idx.length
+      ...(oddDay ? { oddDay } : {}),
+      status: oddDay ? `mapped (all days match except ${oddDay.date})` : scored.length > 1 && scored[1].score === best.score && scored[1].idx.length === best.idx.length
         ? "mapped (other rows give the same numbers - first one used)"
         : "mapped",
       add,

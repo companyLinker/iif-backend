@@ -10,6 +10,7 @@ import {
   readUploadedFile,
   withBrandLock,
 } from "../uploadProcessing.js";
+import { applyUpdate } from "./fakeUpdate.js";
 
 // Minimal in-memory stand-in for a MongoDB collection.
 function fakeCollection(initial = []) {
@@ -43,7 +44,7 @@ function fakeCollection(initial = []) {
       let modified = 0;
       for (const { updateOne } of ops) {
         const doc = docs.find((d) => d._id === updateOne.filter._id);
-        Object.assign(doc, updateOne.update.$set);
+        applyUpdate(doc, updateOne.update);
         modified++;
       }
       return { modifiedCount: modified };

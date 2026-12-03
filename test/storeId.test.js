@@ -7,6 +7,7 @@ import {
   storeRecords,
   normId,
 } from "../uploadProcessing.js";
+import { applyUpdate } from "./fakeUpdate.js";
 
 function fakeCollection(initial = []) {
   const docs = initial.map((d, i) => ({ _id: `seed${i}`, ...d }));
@@ -37,7 +38,7 @@ function fakeCollection(initial = []) {
     },
     async bulkWrite(ops) {
       for (const { updateOne } of ops) {
-        Object.assign(docs.find((d) => d._id === updateOne.filter._id), updateOne.update.$set);
+        applyUpdate(docs.find((d) => d._id === updateOne.filter._id), updateOne.update);
       }
       return { modifiedCount: ops.length };
     },
